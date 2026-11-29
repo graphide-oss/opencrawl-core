@@ -70,7 +70,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     runs-on: graphide-linux-x64-8
     services:
       postgres:
@@ -100,12 +100,12 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run build
       - run: npm ci --prefix web-v2 --ignore-scripts --no-audit --no-fund
-      - if: matrix.shard == 1
+      - if: matrix.shard == 6
         run: npm run check --prefix web-v2
-      - if: matrix.shard != 1
+      - if: matrix.shard != 6
         run: npm run build --prefix web-v2
       - name: Verify the package contains the compiled self-host console
-        if: matrix.shard == 1
+        if: matrix.shard == 5
         run: node tools/package-contents.mts
       - name: Install browser for UI regression coverage
         run: |
@@ -114,8 +114,8 @@ jobs:
           else
             npx --prefix web-v2 playwright install-deps chromium
           fi
-      - name: Run UI browser regression tests (shard ${{ matrix.shard }}/4)
-        run: npm run test:browser --prefix web-v2 -- --shard=${{ matrix.shard }}/4
+      - name: Run UI browser regression tests (shard ${{ matrix.shard }}/6)
+        run: npm run test:browser --prefix web-v2 -- --shard=${{ matrix.shard }}/6
 
   integration:
     needs: validation
@@ -123,7 +123,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [connectors, s3-search-1, s3-search-2]
+        lane: [connectors, s3-search-1, s3-search-2, s3-search-3]
     runs-on: graphide-linux-x64-8
     services:
       postgres:
@@ -192,17 +192,19 @@ jobs:
           JS
           if [ "$INTEGRATION_LANE" = "s3-search-1" ]; then
             node --test test/session-context.test.mjs test/search-context.test.mjs test/search-adapter-conformance.test.mjs test/session-overlap.test.mjs test/session-object-store.test.mjs test/session-indexer.test.mjs test/session-tokens.test.mjs test/session-projection.test.mjs test/recent-sessions.test.mjs test/library-live.test.mjs test/resource-control-consumers-live.test.mjs
+          elif [ "$INTEGRATION_LANE" = "s3-search-2" ]; then
+            node --test test/session-deletion-live.test.mjs test/connector-live.test.mjs test/linear.test.mjs test/connector-write-barrier-live.test.mjs test/board-search-live.test.mjs
           else
-            node --test test/session-deletion-live.test.mjs test/connector-live.test.mjs test/linear.test.mjs test/connector-write-barrier-live.test.mjs test/board-search-live.test.mjs test/realm-live.test.mjs test/workspace-search-live.test.mjs test/search-quality-live.test.mjs test/memory-live.test.mjs test/sqlite-search.test.mjs
+            node --test test/realm-live.test.mjs test/workspace-search-live.test.mjs test/search-quality-live.test.mjs test/memory-live.test.mjs test/sqlite-search.test.mjs
           fi
       - name: Measure bulk scheduling and verify large documents
-        if: matrix.lane == 's3-search-2'
+        if: matrix.lane == 's3-search-3'
         env:
           OPENCRAWL_TEST_OPENSEARCH_URL: http://127.0.0.1:19200
           OPENCRAWL_BULK_BENCHMARK_OUTPUT: bulk-benchmark.json
         run: node dist/tools/benchmark-bulk.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: matrix.lane == 's3-search-2'
+        if: matrix.lane == 's3-search-3'
         with:
           name: bulk-benchmark-${{ github.sha }}
           path: bulk-benchmark.json
@@ -216,7 +218,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
     runs-on: graphide-linux-x64-8
     services:
       postgres:
@@ -248,7 +250,7 @@ jobs:
       - name: Verify CLI consumers of core under Bun
         run: |
           bun install --cwd cli --frozen-lockfile --ignore-scripts
-          mapfile -t tests < <(node --input-type=module -e 'import {readdirSync} from "node:fs"; const files=readdirSync("cli/test",{recursive:true}).filter(f=>/\.(test|spec)\.[cm]?[jt]sx?$/.test(f)).sort(); for (const [i,file] of files.entries()) if(i%16===Number(process.env.CLI_SHARD)) console.log("test/"+file)')
+          mapfile -t tests < <(node --input-type=module -e 'import {readdirSync} from "node:fs"; const files=readdirSync("cli/test",{recursive:true}).filter(f=>/\.(test|spec)\.[cm]?[jt]sx?$/.test(f)).sort(); for (const [i,file] of files.entries()) if(i%10===Number(process.env.CLI_SHARD)) console.log("test/"+file)')
           test "${#tests[@]}" -gt 0
           bun run --cwd cli test "${tests[@]}"
 
