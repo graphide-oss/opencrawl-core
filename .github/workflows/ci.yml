@@ -137,24 +137,29 @@ jobs:
       OPENCRAWL_TEST_POSTGRES_URL: postgres://postgres:capture-test@127.0.0.1:5432/capture_test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - name: Start S3 and OpenSearch containers early
-        if: startsWith(matrix.lane, 's3-search')
-        run: |
-          (docker run -d --name capture-s3-test --tmpfs /data:size=256m -p 127.0.0.1:18333:8333 \
-            -e AWS_ACCESS_KEY_ID=capture-test -e AWS_SECRET_ACCESS_KEY=capture-test-secret \
-            chrislusf/seaweedfs:4.52 mini -dir=/data -bucket=capture-test -admin.password=capture-test-secret \
-            -webdav=false -s3.port.iceberg=0 -s3.port.lance=0) &
-          (docker run -d --name capture-search-test --memory 2g --tmpfs /usr/share/opensearch/data:uid=1000,gid=1000,size=256m -p 127.0.0.1:19200:9200 \
-            -e discovery.type=single-node -e DISABLE_SECURITY_PLUGIN=true -e DISABLE_INSTALL_DEMO_CONFIG=true \
-            -e node.store.allow_mmap=false -e 'OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m' \
-            opensearchproject/opensearch:3.9.0@sha256:3b55f6b6249cfdb92b52ee59adc8a266203ba9ef9f5d82544fad6f1af2f3609e) &
-          wait
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24.22.2
           cache: npm
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm run build
+      - name: Install, build, and start containers in parallel
+        env:
+          INTEGRATION_LANE: ${{ matrix.lane }}
+        run: |
+          if [ "$INTEGRATION_LANE" = "connectors" ]; then
+            img=$(node -e "const p=require('./dev/pins.json').declarative; console.log('airbyte/source-declarative-manifest:'+p.version+'@'+p.imageSha)")
+            (docker pull "$img") &
+          else
+            (docker run -d --name capture-s3-test --tmpfs /data:size=256m -p 127.0.0.1:18333:8333 \
+              -e AWS_ACCESS_KEY_ID=capture-test -e AWS_SECRET_ACCESS_KEY=capture-test-secret \
+              chrislusf/seaweedfs:4.52 mini -dir=/data -bucket=capture-test -admin.password=capture-test-secret \
+              -webdav=false -s3.port.iceberg=0 -s3.port.lance=0) &
+            (docker run -d --name capture-search-test --memory 2g --tmpfs /usr/share/opensearch/data:uid=1000,gid=1000,size=256m -p 127.0.0.1:19200:9200 \
+              -e discovery.type=single-node -e DISABLE_SECURITY_PLUGIN=true -e DISABLE_INSTALL_DEMO_CONFIG=true \
+              -e node.store.allow_mmap=false -e 'OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m' \
+              opensearchproject/opensearch:3.9.0@sha256:3b55f6b6249cfdb92b52ee59adc8a266203ba9ef9f5d82544fad6f1af2f3609e) &
+          fi
+          npm ci --ignore-scripts --no-audit --no-fund && npm run build
+          wait
       - name: Verify every connector manifest on the pinned declarative runtime
         if: matrix.lane == 'connectors'
         run: OPENCRAWL_TEST_CONNECTOR_RUNTIME=1 node --test test/connector-runtime.test.mjs
@@ -193,9 +198,9 @@ jobs:
           if [ "$INTEGRATION_LANE" = "s3-search-1" ]; then
             node --test test/session-context.test.mjs test/search-context.test.mjs test/search-adapter-conformance.test.mjs test/session-overlap.test.mjs test/session-object-store.test.mjs test/session-indexer.test.mjs test/session-tokens.test.mjs test/session-projection.test.mjs test/recent-sessions.test.mjs test/library-live.test.mjs test/resource-control-consumers-live.test.mjs
           elif [ "$INTEGRATION_LANE" = "s3-search-2" ]; then
-            node --test test/session-deletion-live.test.mjs test/connector-live.test.mjs test/linear.test.mjs test/connector-write-barrier-live.test.mjs test/board-search-live.test.mjs
+            node --test test/connector-live.test.mjs
           else
-            node --test test/realm-live.test.mjs test/workspace-search-live.test.mjs test/search-quality-live.test.mjs test/memory-live.test.mjs test/sqlite-search.test.mjs
+            node --test test/session-deletion-live.test.mjs test/linear.test.mjs test/connector-write-barrier-live.test.mjs test/board-search-live.test.mjs test/realm-live.test.mjs test/workspace-search-live.test.mjs test/search-quality-live.test.mjs test/memory-live.test.mjs test/sqlite-search.test.mjs
           fi
       - name: Measure bulk scheduling and verify large documents
         if: matrix.lane == 's3-search-3'
@@ -218,7 +223,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        shard: [0, 1, 2, 3, 4, 5]
     runs-on: graphide-linux-x64-8
     services:
       postgres:
@@ -250,9 +255,9 @@ jobs:
       - name: Verify CLI consumers of core under Bun
         run: |
           bun install --cwd cli --frozen-lockfile --ignore-scripts
-          mapfile -t tests < <(node --input-type=module -e 'import {readdirSync} from "node:fs"; const files=readdirSync("cli/test",{recursive:true}).filter(f=>/\.(test|spec)\.[cm]?[jt]sx?$/.test(f)).sort(); for (const [i,file] of files.entries()) if(i%10===Number(process.env.CLI_SHARD)) console.log("test/"+file)')
+          mapfile -t tests < <(node --input-type=module -e 'import {readdirSync} from "node:fs"; const files=readdirSync("cli/test",{recursive:true}).filter(f=>/\.(test|spec)\.[cm]?[jt]sx?$/.test(f)).sort(); for (const [i,file] of files.entries()) if(i%6===Number(process.env.CLI_SHARD)) console.log("test/"+file)')
           test "${#tests[@]}" -gt 0
-          bun run --cwd cli test "${tests[@]}"
+          printf '%s\n' "${tests[@]}" | xargs -P 4 -n 1 bun run --cwd cli test
 
   test:
     # Preserve the protected check and require every lane or exact prior proof.
