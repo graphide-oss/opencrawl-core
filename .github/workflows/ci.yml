@@ -56,8 +56,8 @@ jobs:
       - if: matrix.lane == 'core'
         run: npm test
       - name: Verify the standalone GitHub connector
-        if: matrix.lane == 'core'
         run: python3 -m unittest discover -s connectors/github/tests
+        if: matrix.lane == 'core'
       - if: matrix.lane == 'temporal'
         run: npm run build
       - name: Verify real Temporal scheduling, retries and replay
@@ -115,7 +115,7 @@ jobs:
             npx --prefix web-v2 playwright install-deps chromium
           fi
       - name: Run UI browser regression tests (shard ${{ matrix.shard }}/4)
-        run: npx --prefix web-v2 playwright test --config test/onboarding.playwright.ts --shard=${{ matrix.shard }}/4
+        run: npm run test:browser --prefix web-v2 -- --shard=${{ matrix.shard }}/4
 
   integration:
     needs: validation
@@ -123,7 +123,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [connectors, s3-search]
+        lane: [connectors, s3-search-1, s3-search-2]
     runs-on: graphide-linux-x64-16
     services:
       postgres:
@@ -138,7 +138,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Start S3 and OpenSearch containers early
-        if: matrix.lane == 's3-search'
+        if: startsWith(matrix.lane, 's3-search')
         run: |
           (docker run -d --name capture-s3-test --tmpfs /data:size=256m -p 127.0.0.1:18333:8333 \
             -e AWS_ACCESS_KEY_ID=capture-test -e AWS_SECRET_ACCESS_KEY=capture-test-secret \
@@ -159,10 +159,11 @@ jobs:
         if: matrix.lane == 'connectors'
         run: OPENCRAWL_TEST_CONNECTOR_RUNTIME=1 node --test test/connector-runtime.test.mjs
       - name: Verify capture against S3-compatible storage
-        if: matrix.lane == 's3-search'
+        if: startsWith(matrix.lane, 's3-search')
         env:
           OPENCRAWL_TEST_S3_ENDPOINT: http://127.0.0.1:18333
           OPENCRAWL_TEST_OPENSEARCH_URL: http://127.0.0.1:19200
+          INTEGRATION_LANE: ${{ matrix.lane }}
         run: |
           node --input-type=module <<'JS'
           import {createObjectStore} from './dist/src/sessions/s3-store.mjs';
@@ -189,20 +190,24 @@ jobs:
             }
           }
           JS
-          node --test test/session-context.test.mjs test/search-context.test.mjs test/search-adapter-conformance.test.mjs test/session-overlap.test.mjs test/session-object-store.test.mjs test/session-indexer.test.mjs test/session-tokens.test.mjs test/session-projection.test.mjs test/recent-sessions.test.mjs test/library-live.test.mjs test/resource-control-consumers-live.test.mjs test/session-deletion-live.test.mjs test/connector-live.test.mjs test/linear.test.mjs test/connector-write-barrier-live.test.mjs test/board-search-live.test.mjs test/realm-live.test.mjs test/workspace-search-live.test.mjs test/search-quality-live.test.mjs test/memory-live.test.mjs test/sqlite-search.test.mjs
+          if [ "$INTEGRATION_LANE" = "s3-search-1" ]; then
+            node --test test/session-context.test.mjs test/search-context.test.mjs test/search-adapter-conformance.test.mjs test/session-overlap.test.mjs test/session-object-store.test.mjs test/session-indexer.test.mjs test/session-tokens.test.mjs test/session-projection.test.mjs test/recent-sessions.test.mjs test/library-live.test.mjs test/resource-control-consumers-live.test.mjs
+          else
+            node --test test/session-deletion-live.test.mjs test/connector-live.test.mjs test/linear.test.mjs test/connector-write-barrier-live.test.mjs test/board-search-live.test.mjs test/realm-live.test.mjs test/workspace-search-live.test.mjs test/search-quality-live.test.mjs test/memory-live.test.mjs test/sqlite-search.test.mjs
+          fi
       - name: Measure bulk scheduling and verify large documents
-        if: matrix.lane == 's3-search'
+        if: matrix.lane == 's3-search-2'
         env:
           OPENCRAWL_TEST_OPENSEARCH_URL: http://127.0.0.1:19200
           OPENCRAWL_BULK_BENCHMARK_OUTPUT: bulk-benchmark.json
         run: node dist/tools/benchmark-bulk.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: matrix.lane == 's3-search'
+        if: matrix.lane == 's3-search-2'
         with:
           name: bulk-benchmark-${{ github.sha }}
           path: bulk-benchmark.json
       - name: Remove disposable object store
-        if: always() && matrix.lane == 's3-search'
+        if: always() && startsWith(matrix.lane, 's3-search')
         run: docker rm -f capture-s3-test capture-search-test || true
 
   cli:
@@ -211,7 +216,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     runs-on: graphide-linux-x64-8
     services:
       postgres:
@@ -243,7 +248,7 @@ jobs:
       - name: Verify CLI consumers of core under Bun
         run: |
           bun install --cwd cli --frozen-lockfile --ignore-scripts
-          mapfile -t tests < <(node --input-type=module -e 'import {readdirSync} from "node:fs"; const files=readdirSync("cli/test",{recursive:true}).filter(f=>/\.(test|spec)\.[cm]?[jt]sx?$/.test(f)).sort(); for (const [i,file] of files.entries()) if(i%8===Number(process.env.CLI_SHARD)) console.log("test/"+file)')
+          mapfile -t tests < <(node --input-type=module -e 'import {readdirSync} from "node:fs"; const files=readdirSync("cli/test",{recursive:true}).filter(f=>/\.(test|spec)\.[cm]?[jt]sx?$/.test(f)).sort(); for (const [i,file] of files.entries()) if(i%16===Number(process.env.CLI_SHARD)) console.log("test/"+file)')
           test "${#tests[@]}" -gt 0
           bun run --cwd cli test "${tests[@]}"
 
