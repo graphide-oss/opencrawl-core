@@ -198,18 +198,18 @@ jobs:
           if [ "$INTEGRATION_LANE" = "s3-search-1" ]; then
             node --test test/session-context.test.mjs test/search-context.test.mjs test/search-adapter-conformance.test.mjs test/session-overlap.test.mjs test/session-object-store.test.mjs test/session-indexer.test.mjs test/session-tokens.test.mjs test/session-projection.test.mjs test/recent-sessions.test.mjs test/library-live.test.mjs test/resource-control-consumers-live.test.mjs
           elif [ "$INTEGRATION_LANE" = "s3-search-2" ]; then
-            node --test test/connector-live.test.mjs
+            node --test test/board-search-live.test.mjs
           else
-            node --test test/session-deletion-live.test.mjs test/linear.test.mjs test/connector-write-barrier-live.test.mjs test/board-search-live.test.mjs test/realm-live.test.mjs test/workspace-search-live.test.mjs test/search-quality-live.test.mjs test/memory-live.test.mjs test/sqlite-search.test.mjs
+            node --test test/connector-live.test.mjs test/session-deletion-live.test.mjs test/linear.test.mjs test/connector-write-barrier-live.test.mjs test/realm-live.test.mjs test/workspace-search-live.test.mjs test/search-quality-live.test.mjs test/memory-live.test.mjs test/sqlite-search.test.mjs
           fi
       - name: Measure bulk scheduling and verify large documents
-        if: matrix.lane == 's3-search-3'
+        if: matrix.lane == 's3-search-1'
         env:
           OPENCRAWL_TEST_OPENSEARCH_URL: http://127.0.0.1:19200
           OPENCRAWL_BULK_BENCHMARK_OUTPUT: bulk-benchmark.json
         run: node dist/tools/benchmark-bulk.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: matrix.lane == 's3-search-3'
+        if: matrix.lane == 's3-search-1'
         with:
           name: bulk-benchmark-${{ github.sha }}
           path: bulk-benchmark.json
